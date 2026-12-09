@@ -1,0 +1,29 @@
+{
+  "delivery": {
+    "insideDhaka": 60,
+    "outsideDhaka": 120
+  },
+  "cod": {
+    "enabled": true
+  },
+  "bkash": {
+    "enabled": false,
+    "baseUrl": "https://tokenized.pay.bka.sh/v1.2.0-beta",
+    "appKey": "",
+    "appSecret": "",
+    "username": "",
+    "password": ""
+  },
+  "nagad": {
+    "enabled": false,
+    "merchantId": "",
+    "publicKey": "",
+    "privateKey": ""
+  },
+  "card": {
+    "enabled": false,
+    "storeId": "",
+    "storePassword": "",
+    "isLive": false
+  }
+}

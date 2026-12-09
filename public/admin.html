@@ -55,6 +55,7 @@
     <div class="sidebar">
         <h2>Onliest Hub OS</h2>
         <div class="nav-item active" onclick="switchTab('dashboard', this)">Dashboard & Orders</div>
+        <div class="nav-item" onclick="switchTab('payments', this)">Payment & Delivery</div>
         <div class="nav-item" onclick="switchTab('products', this)">Product Manager</div>
         <div class="nav-item" onclick="switchTab('customizer', this)">Website Customizer</div>
         <div class="nav-item" onclick="switchTab('integrations', this)">API & Automation Hub</div>
@@ -169,6 +170,76 @@
             </div>
         </div>
     </div>
+        <!-- Payment & Delivery Gateway Settings -->
+        <div id="tab-payments" class="tab-section">
+            <h1>Payment & Delivery Gateway Settings</h1>
+            <div class="card">
+                <form id="payment-settings-form">
+                    <h3 style="margin-bottom: 12px; color: #0f172a;">Delivery Charges (BDT ৳)</h3>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid #e2e8f0;">
+                        <div class="form-group">
+                            <label>Inside Dhaka Charge (৳)</label>
+                            <input type="number" id="pay-inside-dhaka" value="60" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Outside Dhaka Charge (৳)</label>
+                            <input type="number" id="pay-outside-dhaka" value="120" required>
+                        </div>
+                    </div>
+
+                    <!-- Cash on Delivery -->
+                    <div style="margin-bottom: 20px; padding: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
+                        <label style="font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 8px;">
+                            <input type="checkbox" id="pay-cod-enabled" checked style="width: 18px; height: 18px;">
+                            Enable Cash on Delivery (COD)
+                        </label>
+                    </div>
+
+                    <!-- bKash API -->
+                    <div style="margin-bottom: 20px; padding: 16px; background: #fdf2f8; border: 1px solid #fbcfe8; border-radius: 6px;">
+                        <label style="font-weight: 700; color: #be185d; cursor: pointer; display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
+                            <input type="checkbox" id="pay-bkash-enabled" style="width: 18px; height: 18px;">
+                            Enable bKash Merchant API
+                        </label>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                            <div class="form-group"><label>Base URL</label><input type="text" id="pay-bkash-url" placeholder="https://tokenized.pay.bka.sh/v1.2.0-beta"></div>
+                            <div class="form-group"><label>App Key</label><input type="text" id="pay-bkash-key" placeholder="bKash App Key"></div>
+                            <div class="form-group"><label>App Secret</label><input type="password" id="pay-bkash-secret" placeholder="bKash App Secret"></div>
+                            <div class="form-group"><label>Username</label><input type="text" id="pay-bkash-user" placeholder="bKash Username"></div>
+                            <div class="form-group"><label>Password</label><input type="password" id="pay-bkash-pass" placeholder="bKash Password"></div>
+                        </div>
+                    </div>
+
+                    <!-- Nagad API -->
+                    <div style="margin-bottom: 20px; padding: 16px; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 6px;">
+                        <label style="font-weight: 700; color: #c2410c; cursor: pointer; display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
+                            <input type="checkbox" id="pay-nagad-enabled" style="width: 18px; height: 18px;">
+                            Enable Nagad Merchant API
+                        </label>
+                        <div class="form-group"><label>Merchant ID</label><input type="text" id="pay-nagad-id" placeholder="Nagad Merchant ID"></div>
+                        <div class="form-group"><label>Nagad Public Key</label><textarea id="pay-nagad-pub" rows="2" placeholder="Paste Nagad Public Key"></textarea></div>
+                        <div class="form-group"><label>Merchant Private Key</label><textarea id="pay-nagad-priv" rows="2" placeholder="Paste Merchant Private Key"></textarea></div>
+                    </div>
+
+                    <!-- Card Payment API -->
+                    <div style="margin-bottom: 20px; padding: 16px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px;">
+                        <label style="font-weight: 700; color: #1d4ed8; cursor: pointer; display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
+                            <input type="checkbox" id="pay-card-enabled" style="width: 18px; height: 18px;">
+                            Enable Card Payment (MasterCard / Visa / Debit / Credit)
+                        </label>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                            <div class="form-group"><label>Store ID</label><input type="text" id="pay-card-id" placeholder="SSLCommerz / AamarPay Store ID"></div>
+                            <div class="form-group"><label>Store Password</label><input type="password" id="pay-card-pass" placeholder="Store Password"></div>
+                        </div>
+                        <label style="font-size: 0.9rem; cursor: pointer; display: flex; align-items: center; gap: 6px;">
+                            <input type="checkbox" id="pay-card-live"> Live Mode (আনচেক থাকলে Sandbox/Test মোডে চলবে)
+                        </label>
+                    </div>
+
+                    <button type="submit" class="btn">Save Payment & Delivery Settings</button>
+                </form>
+            </div>
+        </div>
 
     <script src="admin.js"></script>
 </body>

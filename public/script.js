@@ -4,6 +4,11 @@ let selectedCategory = 'All';
 let cart = [];
 let activeDetailProduct = null;
 let detailQty = 1;
+let checkoutConfig = {
+    delivery: { insideDhaka: 60, outsideDhaka: 120 },
+    methods: { cod: true, bkash: false, nagad: false, card: false }
+};
+let currentSubtotal = 0;
 
 async function initStore() {
     try {
@@ -25,6 +30,12 @@ async function initStore() {
         ]);
         products = await prodRes.json();
         categories = await catRes.json();
+
+        const configRes = await fetch('/api/public/checkout-config');
+        if (configRes.ok) {
+            checkoutConfig = await configRes.json();
+        }
+        setupCheckoutOptions();
 
         renderCategoryButtons();
         applyFilters();
@@ -193,19 +204,77 @@ function updateCartUI() {
 }
 
 const modal = document.getElementById('checkout-modal');
+function setupCheckoutOptions() {
+    const zoneSelect = document.getElementById('delivery-zone');
+    if (zoneSelect) {
+        zoneSelect.innerHTML = `
+            <option value="inside">Inside Dhaka City (৳ ${checkoutConfig.delivery.insideDhaka})</option>
+            <option value="outside">Outside Dhaka (All Bangladesh) (৳ ${checkoutConfig.delivery.outsideDhaka})</option>
+        `;
+    }
+
+    const methodSelect = document.getElementById('payment-method');
+    if (methodSelect) {
+        methodSelect.innerHTML = '';
+        if (checkoutConfig.methods.bkash) {
+            methodSelect.innerHTML += `<option value="bkash">bKash</option>`;
+        }
+        if (checkoutConfig.methods.nagad) {
+            methodSelect.innerHTML += `<option value="nagad">Nagad</option>`;
+        }
+        if (checkoutConfig.methods.card) {
+            methodSelect.innerHTML += `<option value="card">Debit / Credit Card (MasterCard / Visa)</option>`;
+        }
+        if (checkoutConfig.methods.cod) {
+            methodSelect.innerHTML += `<option value="cod">Cash on Delivery</option>`;
+        }
+    }
+    togglePaymentFields();
+}
+
+function recalculateCheckoutTotal() {
+    const zone = document.getElementById('delivery-zone').value;
+    const deliveryFee = zone === 'inside'
+        ? Number(checkoutConfig.delivery.insideDhaka)
+        : Number(checkoutConfig.delivery.outsideDhaka);
+
+    document.getElementById('cart-subtotal').innerText = `৳ ${currentSubtotal}`;
+    document.getElementById('cart-delivery-fee').innerText = `৳ ${deliveryFee}`;
+    document.getElementById('cart-total').innerText = `৳ ${currentSubtotal + deliveryFee}`;
+}
+
+function togglePaymentFields() {
+    const methodEl = document.getElementById('payment-method');
+    const noticeEl = document.getElementById('payment-gateway-notice');
+    if (!methodEl || !noticeEl) return;
+
+    const method = methodEl.value;
+    if (method === 'bkash') {
+        noticeEl.innerText = 'Confirm Order চাপলে আপনাকে সরাসরি bKash পেমেন্ট গেটওয়েতে নিয়ে যাওয়া হবে।';
+    } else if (method === 'nagad') {
+        noticeEl.innerText = 'Confirm Order চাপলে আপনাকে সরাসরি Nagad পেমেন্ট গেটওয়েতে নিয়ে যাওয়া হবে।';
+    } else if (method === 'card') {
+        noticeEl.innerText = 'MasterCard, Visa, Debit বা Credit Card দিয়ে নিরাপদে পেমেন্ট করতে পারবেন।';
+    } else {
+        noticeEl.innerText = 'পণ্য হাতে পেয়ে ডেলিভারি ম্যানকে সম্পূর্ণ টাকা পরিশোধ করবেন।';
+    }
+}
+
 function openCheckoutModal() {
     if (cart.length === 0) {
         alert('Your cart is empty!');
         return;
     }
     const list = document.getElementById('cart-items-list');
-    let total = 0;
+    currentSubtotal = 0;
     list.innerHTML = cart.map(item => {
-        const subtotal = item.price * item.qty;
-        total += subtotal;
-        return `<div class="cart-item-row"><span>${item.name} x ${item.qty}</span><strong>৳ ${subtotal}</strong></div>`;
+        const itemTotal = item.price * item.qty;
+        currentSubtotal += itemTotal;
+        return `<div class="cart-item-row"><span>${item.name} x ${item.qty}</span><strong>৳ ${itemTotal}</strong></div>`;
     }).join('');
-    document.getElementById('cart-total').innerText = `৳ ${total}`;
+
+    recalculateCheckoutTotal();
+    togglePaymentFields();
     modal.classList.remove('hidden');
 }
 
@@ -214,31 +283,46 @@ document.getElementById('close-modal').onclick = () => modal.classList.add('hidd
 
 document.getElementById('order-form').onsubmit = async (e) => {
     e.preventDefault();
-    const totalAmount = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
+    const deliveryArea = document.getElementById('delivery-zone').value;
+    const deliveryCharge = deliveryArea === 'inside'
+        ? Number(checkoutConfig.delivery.insideDhaka)
+        : Number(checkoutConfig.delivery.outsideDhaka);
+    const paymentMethod = document.getElementById('payment-method').value;
+
     const orderData = {
         customerName: document.getElementById('cust-name').value,
+        name: document.getElementById('cust-name').value,
         phone: document.getElementById('cust-phone').value,
         address: document.getElementById('cust-address').value,
-        items: cart,
-        total: totalAmount
+        deliveryArea: deliveryArea,
+        deliveryCharge: deliveryCharge,
+        subtotal: currentSubtotal,
+        total: currentSubtotal + deliveryCharge,
+        paymentMethod: paymentMethod,
+        items: cart
     };
 
-    const res = await fetch('/api/orders', {
+    const res = await fetch('/api/orders/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(orderData)
     });
 
+    const result = await res.json();
+
     if (res.ok) {
-        const result = await res.json();
-        alert(`Order placed successfully! Order ID: ${result.order.id}`);
+        if (result.gatewayUrl) {
+            window.location.href = result.gatewayUrl;
+            return;
+        }
+        alert(`Order placed successfully! Order ID: ${result.orderId}`);
         cart = [];
         updateCartUI();
         modal.classList.add('hidden');
         document.getElementById('order-form').reset();
         initStore();
     } else {
-        alert('Failed to submit order. Please try again.');
+        alert(result.message || 'Failed to submit order. Please try again.');
     }
 };
 

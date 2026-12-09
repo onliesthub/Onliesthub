@@ -73,12 +73,9 @@
                 <select id="payment-method" onchange="togglePaymentFields()" style="width: 100%; padding: 10px; margin-bottom: 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.95rem; background: white;" required>
                 </select>
 
-                <div id="mobile-payment-box" style="display: none; background: #f0f9ff; border: 1px solid #bae6fd; padding: 12px; border-radius: 6px; margin-bottom: 12px; font-size: 0.88rem;">
-                    <p id="payment-account-display" style="color: #0f172a; font-weight: 700; font-size: 0.95rem; margin-bottom: 4px;"></p>
-                    <p id="payment-instruction" style="color: #0369a1; margin-bottom: 8px;"></p>
-                    <input type="text" id="payment-sender" placeholder="Your Account / Card Last 4 Digits / Sender Number" style="margin-bottom: 8px;">
-                    <input type="text" id="payment-trxid" placeholder="Transaction ID (TrxID) / Payment Reference" style="margin-bottom: 0;">
-                </div>
+                <div id="payment-gateway-notice" style="background: #f0f9ff; border: 1px solid #bae6fd; color: #0369a1; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 0.88rem;">
+    Pay securely upon receiving your order.
+</div>
 
                 <button type="submit" class="btn-primary full-width">Confirm Order</button>
             </form>
