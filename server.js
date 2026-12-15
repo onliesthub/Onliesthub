@@ -1,36 +1,47 @@
 const express = require('express');
-const fs = require('fs');
 const path = require('path');
+const mongoose = require('mongoose');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-const DATA_DIR = path.join(__dirname, 'data');
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR);
-
-const FILES = {
-    products: path.join(DATA_DIR, 'products.json'),
-    orders: path.join(DATA_DIR, 'orders.json'),
-    settings: path.join(DATA_DIR, 'settings.json'),
-    categories: path.join(DATA_DIR, 'categories.json')
-};
-const PAYMENT_SETTINGS_FILE = path.join(DATA_DIR, 'payment-settings.json');
-
-function getPaymentSettings() {
-    if (!fs.existsSync(PAYMENT_SETTINGS_FILE)) {
-        return {
-            delivery: { insideDhaka: 60, outsideDhaka: 120 },
-            cod: { enabled: true },
-            bkash: { enabled: false },
-            nagad: { enabled: false },
-            card: { enabled: false }
-        };
+// MongoDB Connection (Serverless Safe)
+let isConnected = false;
+async function connectDB() {
+    if (isConnected) return;
+    if (!process.env.MONGO_URI) {
+        console.error('MONGO_URI is missing in environment variables!');
+        return;
     }
-    return JSON.parse(fs.readFileSync(PAYMENT_SETTINGS_FILE, 'utf8'));
+    await mongoose.connect(process.env.MONGO_URI);
+    isConnected = true;
+    console.log('Connected to MongoDB Atlas');
 }
+
+app.use(async (req, res, next) => {
+    try {
+        await connectDB();
+        next();
+    } catch (err) {
+        console.error('Database connection error:', err);
+        res.status(500).json({ error: 'Database connection failed' });
+    }
+});
+
+// Flexible Mongoose Schemas (Preserves all existing fields)
+const productSchema = new mongoose.Schema({ id: { type: String, required: true, unique: true } }, { strict: false });
+const orderSchema = new mongoose.Schema({ id: { type: String, required: true, unique: true } }, { strict: false });
+const categorySchema = new mongoose.Schema({ id: { type: String, required: true, unique: true }, name: String }, { strict: false });
+const configSchema = new mongoose.Schema({ key: { type: String, required: true, unique: true }, data: mongoose.Schema.Types.Mixed });
+
+const Product = mongoose.models.Product || mongoose.model('Product', productSchema);
+const Order = mongoose.models.Order || mongoose.model('Order', orderSchema);
+const Category = mongoose.models.Category || mongoose.model('Category', categorySchema);
+const Config = mongoose.models.Config || mongoose.model('Config', configSchema);
 
 const defaultSettings = {
     storeName: "Onliest Hub",
@@ -39,32 +50,48 @@ const defaultSettings = {
     primaryColor: "#0f172a",
     adminPassword: "admin123"
 };
-if (!fs.existsSync(FILES.categories)) fs.writeFileSync(FILES.categories, JSON.stringify([], null, 2));
-if (!fs.existsSync(FILES.products)) fs.writeFileSync(FILES.products, JSON.stringify([], null, 2));
-if (!fs.existsSync(FILES.orders)) fs.writeFileSync(FILES.orders, JSON.stringify([], null, 2));
-if (!fs.existsSync(FILES.settings)) fs.writeFileSync(FILES.settings, JSON.stringify(defaultSettings, null, 2));
 
-const readJSON = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
-const writeJSON = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 2));
-
-const getAdminPassword = () => {
-    const settings = readJSON(FILES.settings);
-    return settings.adminPassword || 'admin123';
+const defaultPaymentSettings = {
+    delivery: { insideDhaka: 60, outsideDhaka: 120 },
+    cod: { enabled: true },
+    bkash: { enabled: false },
+    nagad: { enabled: false },
+    card: { enabled: false }
 };
 
+async function getSettings() {
+    let doc = await Config.findOne({ key: 'site_settings' });
+    if (!doc) {
+        doc = await Config.create({ key: 'site_settings', data: defaultSettings });
+    }
+    return doc.data;
+}
+
+async function getPaymentSettings() {
+    let doc = await Config.findOne({ key: 'payment_settings' });
+    if (!doc) {
+        doc = await Config.create({ key: 'payment_settings', data: defaultPaymentSettings });
+    }
+    return doc.data;
+}
+
 // Admin Auth Middleware
-const requireAdmin = (req, res, next) => {
+const requireAdmin = async (req, res, next) => {
     const providedPassword = req.headers['x-admin-password'];
-    if (!providedPassword || providedPassword !== getAdminPassword()) {
+    const settings = await getSettings();
+    const adminPassword = settings.adminPassword || 'admin123';
+    if (!providedPassword || providedPassword !== adminPassword) {
         return res.status(401).json({ error: 'Unauthorized: Invalid admin password' });
     }
     next();
 };
 
 // Admin Login Verification Endpoint
-app.post('/api/admin/login', (req, res) => {
+app.post('/api/admin/login', async (req, res) => {
     const { password } = req.body;
-    if (password && password === getAdminPassword()) {
+    const settings = await getSettings();
+    const adminPassword = settings.adminPassword || 'admin123';
+    if (password && password === adminPassword) {
         res.json({ success: true });
     } else {
         res.status(401).json({ error: 'Incorrect password!' });
@@ -72,41 +99,42 @@ app.post('/api/admin/login', (req, res) => {
 });
 
 // Products API
-app.get('/api/products', (req, res) => res.json(readJSON(FILES.products)));
+app.get('/api/products', async (req, res) => {
+    const products = await Product.find({}, { _id: 0, __v: 0 }).lean();
+    res.json(products);
+});
 
-app.post('/api/products', requireAdmin, (req, res) => {
-    const products = readJSON(FILES.products);
+app.post('/api/products', requireAdmin, async (req, res) => {
     const newProduct = { id: Date.now().toString(), ...req.body };
-    products.push(newProduct);
-    writeJSON(FILES.products, products);
+    await Product.create(newProduct);
     res.json(newProduct);
 });
 
-app.delete('/api/products/:id', requireAdmin, (req, res) => {
-    let products = readJSON(FILES.products);
-    products = products.filter(p => p.id !== req.params.id);
-    writeJSON(FILES.products, products);
+app.delete('/api/products/:id', requireAdmin, async (req, res) => {
+    await Product.deleteOne({ id: req.params.id });
     res.json({ success: true });
 });
 
-app.put('/api/products/:id', requireAdmin, (req, res) => {
-    let products = readJSON(FILES.products);
-    const index = products.findIndex(p => p.id === req.params.id);
-    if (index !== -1) {
-        products[index] = { ...products[index], ...req.body };
-        writeJSON(FILES.products, products);
-        res.json(products[index]);
+app.put('/api/products/:id', requireAdmin, async (req, res) => {
+    const updated = await Product.findOneAndUpdate(
+        { id: req.params.id },
+        { $set: req.body },
+        { new: true, projection: { _id: 0, __v: 0 } }
+    ).lean();
+    if (updated) {
+        res.json(updated);
     } else {
         res.status(404).json({ error: 'Product not found' });
     }
 });
 
 // Orders API
-app.get('/api/orders', (req, res) => res.json(readJSON(FILES.orders)));
+app.get('/api/orders', async (req, res) => {
+    const orders = await Order.find({}, { _id: 0, __v: 0 }).sort({ createdAt: -1 }).lean();
+    res.json(orders);
+});
 
-app.post('/api/orders', (req, res) => {
-    const orders = readJSON(FILES.orders);
-    const products = readJSON(FILES.products);
+app.post('/api/orders', async (req, res) => {
     const newOrder = {
         id: 'ORD-' + Math.floor(100000 + Math.random() * 900000),
         status: 'Pending',
@@ -114,121 +142,118 @@ app.post('/api/orders', (req, res) => {
         ...req.body
     };
 
-    newOrder.items.forEach(item => {
-        const prod = products.find(p => p.id === item.id);
-        if (prod && prod.stock >= item.qty) {
-            prod.stock -= item.qty;
-        }
-    });
+    for (const item of (newOrder.items || [])) {
+        await Product.updateOne(
+            { id: item.id, stock: { $gte: item.qty } },
+            { $inc: { stock: -item.qty } }
+        );
+    }
 
-    orders.unshift(newOrder);
-    writeJSON(FILES.orders, orders);
-    writeJSON(FILES.products, products);
-
+    await Order.create(newOrder);
     console.log(`[NEW ORDER] ${newOrder.id} - Customer: ${newOrder.customerName} (${newOrder.phone})`);
     res.json({ success: true, order: newOrder });
 });
 
 // Update Order Status
-app.put('/api/orders/:id', requireAdmin, (req, res) => {
-    let orders = readJSON(FILES.orders);
-    const index = orders.findIndex(o => o.id === req.params.id);
-    if (index !== -1) {
-        orders[index].status = req.body.status;
-        writeJSON(FILES.orders, orders);
-        res.json(orders[index]);
+app.put('/api/orders/:id', requireAdmin, async (req, res) => {
+    const updated = await Order.findOneAndUpdate(
+        { id: req.params.id },
+        { $set: { status: req.body.status } },
+        { new: true, projection: { _id: 0, __v: 0 } }
+    ).lean();
+    if (updated) {
+        res.json(updated);
     } else {
         res.status(404).json({ error: 'Order not found' });
     }
 });
 
 // Delete Order
-app.delete('/api/orders/:id', requireAdmin, (req, res) => {
-    let orders = readJSON(FILES.orders);
-    orders = orders.filter(o => o.id !== req.params.id);
-    writeJSON(FILES.orders, orders);
+app.delete('/api/orders/:id', requireAdmin, async (req, res) => {
+    await Order.deleteOne({ id: req.params.id });
     res.json({ success: true });
 });
 
 // Categories API
-app.get('/api/categories', (req, res) => res.json(readJSON(FILES.categories)));
+app.get('/api/categories', async (req, res) => {
+    const categories = await Category.find({}, { _id: 0, __v: 0 }).lean();
+    res.json(categories);
+});
 
-app.post('/api/categories', requireAdmin, (req, res) => {
-    const categories = readJSON(FILES.categories);
+app.post('/api/categories', requireAdmin, async (req, res) => {
     const name = (req.body.name || '').trim();
     if (!name) return res.status(400).json({ error: 'Category name is required' });
-    if (categories.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+    const exists = await Category.findOne({ name: { $regex: new RegExp(`^${name}$`, 'i') } });
+    if (exists) {
         return res.status(400).json({ error: 'Category already exists' });
     }
     const newCat = { id: 'CAT-' + Date.now(), name };
-    categories.push(newCat);
-    writeJSON(FILES.categories, categories);
+    await Category.create(newCat);
     res.json(newCat);
 });
 
-app.put('/api/categories/:id', requireAdmin, (req, res) => {
-    const categories = readJSON(FILES.categories);
+app.put('/api/categories/:id', requireAdmin, async (req, res) => {
     const newName = (req.body.name || '').trim();
     if (!newName) return res.status(400).json({ error: 'Category name is required' });
 
-    const index = categories.findIndex(c => c.id === req.params.id);
-    if (index === -1) return res.status(404).json({ error: 'Category not found' });
+    const cat = await Category.findOne({ id: req.params.id });
+    if (!cat) return res.status(404).json({ error: 'Category not found' });
 
-    const oldName = categories[index].name;
-    categories[index].name = newName;
-    writeJSON(FILES.categories, categories);
+    const oldName = cat.name;
+    cat.name = newName;
+    await cat.save();
 
-    const products = readJSON(FILES.products);
-    let updated = false;
-    products.forEach(p => {
-        if (p.category === oldName) {
-            p.category = newName;
-            updated = true;
-        }
-    });
-    if (updated) writeJSON(FILES.products, products);
-
-    res.json(categories[index]);
+    await Product.updateMany({ category: oldName }, { $set: { category: newName } });
+    res.json({ id: cat.id, name: cat.name });
 });
 
-app.delete('/api/categories/:id', requireAdmin, (req, res) => {
-    let categories = readJSON(FILES.categories);
-    categories = categories.filter(c => c.id !== req.params.id);
-    writeJSON(FILES.categories, categories);
+app.delete('/api/categories/:id', requireAdmin, async (req, res) => {
+    await Category.deleteOne({ id: req.params.id });
     res.json({ success: true });
 });
 
 // Settings API (public response hides adminPassword)
-app.get('/api/settings', (req, res) => {
-    const { adminPassword, ...publicSettings } = readJSON(FILES.settings);
+app.get('/api/settings', async (req, res) => {
+    const settings = await getSettings();
+    const { adminPassword, ...publicSettings } = settings;
     res.json(publicSettings);
 });
 
-app.post('/api/settings', requireAdmin, (req, res) => {
-    const currentSettings = readJSON(FILES.settings);
+app.post('/api/settings', requireAdmin, async (req, res) => {
+    const currentSettings = await getSettings();
     const updatedSettings = {
         ...currentSettings,
+        ...req.body,
         storeName: req.body.storeName,
         heroTitle: req.body.heroTitle,
         heroSubtitle: req.body.heroSubtitle,
         primaryColor: req.body.primaryColor
     };
+    delete updatedSettings.newPassword;
     if (req.body.newPassword && req.body.newPassword.trim() !== '') {
         updatedSettings.adminPassword = req.body.newPassword.trim();
     }
-    writeJSON(FILES.settings, updatedSettings);
+    await Config.findOneAndUpdate(
+        { key: 'site_settings' },
+        { $set: { data: updatedSettings } },
+        { upsert: true }
+    );
     res.json({ success: true });
 });
 
 // ১. অ্যাডমিন প্যানেলের জন্য: সেটিংস ও API Key পড়া
-app.get("/api/admin/payment-settings", requireAdmin, (req, res) => {
-    res.json(getPaymentSettings());
+app.get("/api/admin/payment-settings", requireAdmin, async (req, res) => {
+    res.json(await getPaymentSettings());
 });
 
 // ২. অ্যাডমিন প্যানেলের জন্য: সেটিংস ও API Key সেভ করা
-app.post("/api/admin/payment-settings", requireAdmin, (req, res) => {
+app.post("/api/admin/payment-settings", requireAdmin, async (req, res) => {
     try {
-        fs.writeFileSync(PAYMENT_SETTINGS_FILE, JSON.stringify(req.body, null, 2));
+        await Config.findOneAndUpdate(
+            { key: 'payment_settings' },
+            { $set: { data: req.body } },
+            { upsert: true }
+        );
         res.json({ success: true, message: "পেমেন্ট ও ডেলিভারি সেটিংস সফলভাবে সেভ হয়েছে!" });
     } catch (err) {
         res.status(500).json({ success: false, message: "সেভ করতে সমস্যা হয়েছে।" });
@@ -236,8 +261,8 @@ app.post("/api/admin/payment-settings", requireAdmin, (req, res) => {
 });
 
 // ৩. কাস্টমার সাইটের জন্য: চালু থাকা পেমেন্ট অপশন ও ডেলিভারি চার্জ পাঠানো
-app.get("/api/public/checkout-config", (req, res) => {
-    const settings = getPaymentSettings();
+app.get("/api/public/checkout-config", async (req, res) => {
+    const settings = await getPaymentSettings();
     res.json({
         delivery: settings.delivery,
         methods: {
@@ -252,7 +277,7 @@ app.get("/api/public/checkout-config", (req, res) => {
 // ৪. অর্ডার সেভ ও অনলাইন পেমেন্ট গেটওয়ে প্রসেস করা
 app.post("/api/orders/checkout", async (req, res) => {
     try {
-        const settings = getPaymentSettings();
+        const settings = await getPaymentSettings();
         const order = req.body;
         const orderId = "ORD-" + Date.now();
 
@@ -275,27 +300,19 @@ app.post("/api/orders/checkout", async (req, res) => {
             createdAt: new Date().toISOString()
         };
 
-        const saveOrder = (orderItem) => {
-            let orders = [];
-            if (fs.existsSync(FILES.orders)) {
-                orders = JSON.parse(fs.readFileSync(FILES.orders, "utf8"));
+        const saveOrder = async (orderItem) => {
+            for (const item of (orderItem.items || [])) {
+                await Product.updateOne(
+                    { id: item.id, stock: { $gte: item.qty } },
+                    { $inc: { stock: -item.qty } }
+                );
             }
-            const products = readJSON(FILES.products);
-            (orderItem.items || []).forEach(item => {
-                const prod = products.find(p => p.id === item.id);
-                if (prod && prod.stock >= item.qty) {
-                    prod.stock -= item.qty;
-                }
-            });
-            writeJSON(FILES.products, products);
-
-            orders.unshift(orderItem);
-            fs.writeFileSync(FILES.orders, JSON.stringify(orders, null, 2));
+            await Order.create(orderItem);
         };
 
         // ক. Cash on Delivery
         if (order.paymentMethod === "cod") {
-            saveOrder(newOrder);
+            await saveOrder(newOrder);
             return res.json({ success: true, orderId });
         }
 
@@ -333,13 +350,13 @@ app.post("/api/orders/checkout", async (req, res) => {
                 })
             });
             const payData = await payRes.json();
-            saveOrder(newOrder);
+            await saveOrder(newOrder);
             return res.json({ gatewayUrl: payData.bkashURL });
         }
 
         // গ. Nagad API
         if (order.paymentMethod === "nagad" && settings.nagad.enabled) {
-            saveOrder(newOrder);
+            await saveOrder(newOrder);
             return res.json({
                 gatewayUrl: `/api/nagad/init?orderId=${orderId}&amount=${totalAmount}`
             });
@@ -373,7 +390,7 @@ app.post("/api/orders/checkout", async (req, res) => {
 
             const sslRes = await fetch(baseUrl, { method: "POST", body: formData });
             const sslData = await sslRes.json();
-            saveOrder(newOrder);
+            await saveOrder(newOrder);
             return res.json({ gatewayUrl: sslData.GatewayPageURL });
         }
 
@@ -384,6 +401,10 @@ app.post("/api/orders/checkout", async (req, res) => {
     }
 });
 
-app.listen(PORT, () => {
-    console.log(`Onliest Hub Server running at: http://localhost:${PORT}`);
-});
+if (process.env.NODE_ENV !== 'production') {
+    app.listen(PORT, () => {
+        console.log(`Onliest Hub Server running at: http://localhost:${PORT}`);
+    });
+}
+
+module.exports = app;
